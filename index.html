@@ -4,6 +4,7 @@
   <meta name="google-site-verification" content="3sCGxQMsgKL8AfselrK3Y4nYBHWYjf7Af1e7hR-f0sU" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="/favicon.ico" />
   <title>Credit Card Payoff Calculator — Escape the Minimum Payment Trap</title>
   <meta name="description" content="Calculate how long it takes to pay off credit card debt, total interest paid, and how much you save compared to paying only the minimum payment." />
   <link rel="canonical" href="https://usefinmath.com/credit-card-calculator/" />
@@ -735,6 +736,11 @@
       return `${y}y ${m}m`;
     }
 
+    function parseNum(val, fallback) {
+      const n = parseFloat(val);
+      return Number.isFinite(n) ? n : fallback;
+    }
+
     function simMinimum(P, r, minPct, minFloor) {
       let bal = P;
       let totalInt = 0;
@@ -747,7 +753,7 @@
         if (pay <= interest && bal > minFloor) {
           return { never: true, months: maxM, totalInt: Infinity };
         }
-        if (bal + interest <= pay) {
+        if (bal + interest <= pay + 1e-6) {
           totalInt += interest;
           bal = 0;
           break;
@@ -755,16 +761,16 @@
         bal = bal + interest - pay;
         totalInt += interest;
       }
-      return { never: m >= maxM, months: m, totalInt };
+      return { never: bal > 0.01 || m >= maxM, months: m, totalInt };
     }
 
     function calculate() {
       const sym = els.currency.value;
-      const P = Math.max(0, parseFloat(els.balance.value) || 0);
-      const apr = Math.max(0, parseFloat(els.apr.value) || 0);
-      const pay = Math.max(0, parseFloat(els.payment.value) || 0);
-      const minPct = Math.max(0.5, parseFloat(els.minPct.value) || 2.5);
-      const minFloor = Math.max(0, parseFloat(els.minFloor.value) || 25);
+      const P = Math.max(0, parseNum(els.balance.value, 0));
+      const apr = Math.max(0, Math.min(200, parseNum(els.apr.value, 0)));
+      const pay = Math.max(0, parseNum(els.payment.value, 0));
+      const minPct = Math.max(0.5, Math.min(100, parseNum(els.minPct.value, 2.5)));
+      const minFloor = Math.max(0, parseNum(els.minFloor.value, 0));
 
       const r = (apr / 100) / 12;
       const firstInt = P * r;
@@ -777,6 +783,10 @@
         els.heroSub.textContent = "No remaining balance.";
         els.statTotal.textContent = fmt(0, sym);
         els.statInterest.textContent = fmt(0, sym);
+        els.barP.style.width = "0%";
+        els.barI.style.width = "0%";
+        els.lblP.textContent = "Principal: 0%";
+        els.lblI.textContent = "Interest: 0%";
         els.compareBox.textContent = "Enter a balance above 0 to compare against minimum payments.";
         els.tbody.innerHTML = "";
         return;
@@ -787,6 +797,10 @@
         els.heroSub.textContent = `Payment must exceed ${fmt(Math.ceil(firstInt + 1), sym)}/mo to reduce principal.`;
         els.statTotal.textContent = "∞";
         els.statInterest.textContent = "∞";
+        els.barP.style.width = "0%";
+        els.barI.style.width = "100%";
+        els.lblP.textContent = "Principal: 0%";
+        els.lblI.textContent = "Interest: 100%";
         els.compareBox.innerHTML = `<strong>Warning:</strong> Your monthly payment (${fmt(pay, sym)}) does not cover monthly interest (${fmt(firstInt, sym)}).`;
         els.tbody.innerHTML = "";
         return;
@@ -794,6 +808,7 @@
 
       let bal = P;
       let totalInt = 0;
+      let totalPaid = 0;
       let months = 0;
       const rows = [];
       const maxM = 1200;
@@ -802,26 +817,36 @@
         months++;
         const interest = bal * r;
         let actualPay = pay;
-        if (bal + interest <= pay) {
+        if (bal + interest <= pay + 1e-6) {
           actualPay = bal + interest;
           totalInt += interest;
+          totalPaid += actualPay;
           bal = 0;
         } else {
           bal = bal + interest - pay;
           totalInt += interest;
+          totalPaid += actualPay;
         }
         if (months <= 60 || months % 12 === 0 || bal === 0) {
           rows.push({ m: months, pay: actualPay, interest, bal });
         }
       }
 
-      const totalPaid = P + totalInt;
-      els.heroTime.textContent = months >= maxM ? "100+ years" : fmtYM(months);
-      els.heroSub.textContent = `Total Interest Paid: ${fmt(totalInt, sym)}`;
-      els.statTotal.textContent = fmt(totalPaid, sym);
-      els.statInterest.textContent = fmt(totalInt, sym);
+      const unfinished = bal > 0.01;
+      const principalPaid = P - bal;
+      els.heroTime.textContent = unfinished ? "100+ years" : fmtYM(months);
+      els.heroSub.textContent = unfinished
+        ? `Interest Paid in 100y: ${fmt(totalInt, sym)} (Remaining: ${fmt(bal, sym)})`
+        : `Total Interest Paid: ${fmt(totalInt, sym)}`;
+      els.statTotal.textContent = unfinished ? `${fmt(totalPaid, sym)}+` : fmt(totalPaid, sym);
+      els.statInterest.textContent = unfinished ? `${fmt(totalInt, sym)}+` : fmt(totalInt, sym);
 
-      const pPct = totalPaid > 0 ? (P / totalPaid) * 100 : 100;
+      if (unfinished) {
+        els.warn.textContent = `At ${fmt(pay, sym)}/mo, this balance is not paid off within 100 years (${fmt(bal, sym)} still unpaid). Increase your monthly payment.`;
+        els.warn.classList.remove("hidden");
+      }
+
+      const pPct = totalPaid > 0 ? Math.max(0, Math.min(100, (principalPaid / totalPaid) * 100)) : 100;
       const iPct = 100 - pPct;
       els.barP.style.width = pPct.toFixed(1) + "%";
       els.barI.style.width = iPct.toFixed(1) + "%";
@@ -829,7 +854,9 @@
       els.lblI.textContent = `Interest: ${iPct.toFixed(0)}%`;
 
       const minRes = simMinimum(P, r, minPct, minFloor);
-      if (minRes.never) {
+      if (unfinished) {
+        els.compareBox.innerHTML = `<strong>Not Paid Off Within 100 Years:</strong> Even after 100 years of ${fmt(pay, sym)}/mo payments (${fmt(totalPaid, sym)} total), <strong>${fmt(bal, sym)}</strong> remains unpaid. Increase your fixed payment to eliminate the balance.`;
+      } else if (minRes.never) {
         els.compareBox.innerHTML = `<strong>Minimum Payment Trap:</strong> Paying only ${minPct}%/mo would trap you in debt for decades. Your fixed ${fmt(pay, sym)}/mo plan gets you completely debt-free in <strong>${fmtYM(months)}</strong>.`;
       } else {
         const savedInt = Math.max(0, minRes.totalInt - totalInt);
